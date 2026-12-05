@@ -376,3 +376,67 @@ extract_aSDomain_data <- function(GBFFfeat, refseq, Deffinition) {
 
   aSDomain_data
 }
+
+     # Extract region annotations from a single antiSMASH GenBank feature block.
+extract_region_data <- function(GBFFfeat, refseq, explanation) {
+  if (is.list(GBFFfeat)) {
+    GBFFfeat <- GBFFfeat[[1L]]
+  }
+  GBFFfeat <- as.character(GBFFfeat)
+  record_end <- grep("^ORIGIN([[:space:]]|$)|^//", GBFFfeat)
+  if (length(record_end)) {
+    GBFFfeat <- GBFFfeat[seq_len(record_end[1L] - 1L)]
+  }
+
+  # GenBank feature keys start in column 6. Qualifiers are indented further.
+  feature_start <- grep("^ {5}[^[:space:]]", GBFFfeat)
+  feature_end <- c(feature_start[-1L] - 1L, length(GBFFfeat))
+  region_indices <- which(grepl("^ {5}region[[:space:]]", GBFFfeat[feature_start]))
+
+  if (!length(region_indices)) {
+    return(data.frame(
+      refseq = NA_character_, explanation = NA_character_,
+      FromTo = NA_character_, candidate_cluster_numbers = NA_character_,
+      product = NA_character_, region_number = NA_integer_,
+      stringsAsFactors = FALSE
+    ))
+  }
+
+  region_data <- lapply(region_indices, function(i) {
+    region_text <- trimws(GBFFfeat[seq.int(feature_start[i], feature_end[i])])
+    qualifier_start <- grep("^/", region_text)
+    qualifier_end <- c(qualifier_start[-1L] - 1L, length(region_text))
+    location_end <- if (length(qualifier_start)) qualifier_start[1L] - 1L else length(region_text)
+    location <- sub("^region[[:space:]]+", "",
+                    paste(region_text[seq_len(location_end)], collapse = ""))
+
+    qualifiers <- vapply(seq_along(qualifier_start), function(j) {
+      paste(region_text[seq.int(qualifier_start[j], qualifier_end[j])],
+            collapse = " ")
+    }, character(1))
+    values <- function(key) {
+      prefix <- paste0("/", key, "=")
+      matches <- qualifiers[startsWith(qualifiers, prefix)]
+      trimws(sub('^"(.*)"$', "\\1", substring(matches, nchar(prefix) + 1L)))
+    }
+
+    candidates <- values("candidate_cluster_numbers")
+    if (!length(candidates)) {
+      candidates <- values("candidate_clusters")
+    }
+    candidate_numbers <- unlist(strsplit(candidates, "[[:space:],]+"))
+    products <- values("product")
+    number <- values("region_number")
+
+    data.frame(
+      refseq = refseq, explanation = explanation, FromTo = location,
+      candidate_cluster_numbers = if (length(candidate_numbers)) {
+        paste(candidate_numbers, collapse = ", ")
+      } else NA_character_,
+      product = if (length(products)) paste(products, collapse = ", ") else NA_character_,
+      region_number = as.integer(number[1L]),
+      stringsAsFactors = FALSE
+    )
+  })
+  do.call(rbind, region_data)
+}                         
